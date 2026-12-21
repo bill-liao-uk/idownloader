@@ -1,0 +1,8 @@
+node_modules/
+.cache/
+.tmp/
+test-output/
+.DS_Store
+*.log
+.idea
+.idea/

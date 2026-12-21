@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Chrome File Downloader</title>
+    <link rel="icon" href="icons/icon32.png">
+    <link rel="stylesheet" href="dashboard.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" width="34" height="34">
+              <rect x="1" y="1" width="46" height="46" rx="13" fill="url(#brand-gradient)"/>
+              <path d="M24 10v14m0 0l-8-8m8 8l8-8M13 31v4a4 4 0 004 4h14a4 4 0 004-4v-4" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+              <defs>
+                <linearGradient id="brand-gradient" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#4f46e5"/>
+                  <stop offset="1" stop-color="#0ea5e9"/>
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+          <div>
+            <h1>File Downloader</h1>
+            <p>Multi-connection download manager</p>
+          </div>
+        </div>
+
+        <nav class="side-nav" aria-label="Main navigation">
+          <button class="nav-item active" type="button" data-view="downloads" id="nav-downloads">
+            <span class="nav-icon" data-icon="download"></span>
+            <span>Downloads</span>
+            <span class="nav-badge" id="nav-active-count">0</span>
+          </button>
+          <button class="nav-item" type="button" data-view="settings" id="nav-settings">
+            <span class="nav-icon" data-icon="settings"></span>
+            <span>Settings</span>
+          </button>
+        </nav>
+
+        <div class="side-card">
+          <div class="side-card-title">Engine status</div>
+          <div class="side-metrics">
+            <div><span id="stat-running">0</span><small>running</small></div>
+            <div><span id="stat-completed">0</span><small>completed</small></div>
+            <div><span id="stat-failed">0</span><small>failed</small></div>
+          </div>
+          <div class="side-connections">
+            <span class="pulse-dot" id="connections-dot"></span>
+            <span id="stat-connections">0 active connections</span>
+          </div>
+        </div>
+
+        <div class="side-foot">
+          <span>HTTP Range segments</span>
+          <span>Automatic retry with backoff</span>
+          <span>SHA-256 integrity checks</span>
+        </div>
+      </aside>
+
+      <main class="main">
+        <!-- Downloads view -->
+        <section class="view" id="view-downloads">
+          <header class="view-head">
+            <div>
+              <p class="eyebrow">Download manager</p>
+              <h2>Your downloads</h2>
+            </div>
+            <div class="head-actions">
+              <button id="pause-all" class="btn btn-ghost" type="button" hidden>
+                <span data-icon="pause"></span>Pause all
+              </button>
+              <button id="resume-all" class="btn btn-ghost" type="button" hidden>
+                <span data-icon="play"></span>Resume all
+              </button>
+              <button id="open-settings" class="btn btn-ghost icon-button" type="button" title="Settings" aria-label="Open settings">
+                <span data-icon="settings"></span>
+              </button>
+            </div>
+          </header>
+
+          <form id="add-form" class="add-card" autocomplete="off">
+            <div class="add-main">
+              <div class="url-field">
+                <span class="field-icon" data-icon="link"></span>
+                <input id="download-url" type="url" placeholder="Paste a file URL, e.g. https://example.com/archive.zip" required spellcheck="false" aria-label="File URL">
+              </div>
+              <button class="btn btn-primary btn-add" type="submit" id="add-submit">
+                <span data-icon="download"></span>Download
+              </button>
+            </div>
+            <details class="add-options" id="add-options">
+              <summary>Advanced options</summary>
+              <div class="add-options-grid">
+                <label class="field">
+                  <span class="field-label">Save as <em>optional</em></span>
+                  <input id="download-name" type="text" placeholder="Leave blank to use the server filename" maxlength="180" spellcheck="false">
+                </label>
+                <label class="field">
+                  <span class="field-label">Expected SHA-256 <em>optional</em></span>
+                  <input id="download-sha" type="text" placeholder="64-character hex digest" maxlength="80" spellcheck="false">
+                </label>
+              </div>
+              <p class="field-hint">Large files are split into Range segments and fetched over parallel connections. If a SHA-256 digest is supplied (or advertised by the server), a mismatch fails the download.</p>
+            </details>
+            <p class="form-error" id="add-error" role="alert" hidden></p>
+          </form>
+
+          <section class="detected-card" id="detected-card" hidden aria-label="Files detected on the active page">
+            <div class="detected-head">
+              <div class="detected-title">
+                <span class="detected-icon" data-icon="sparkles"></span>
+                <div>
+                  <h3>Files on this page</h3>
+                  <p id="detected-source"></p>
+                </div>
+              </div>
+              <div class="detected-actions">
+                <button id="detected-select-all" class="btn btn-small btn-ghost" type="button">Select all</button>
+                <button id="detected-refresh" class="btn btn-small btn-ghost" type="button">
+                  <span data-icon="refresh"></span>Refresh
+                </button>
+                <button id="detected-download" class="btn btn-small btn-primary" type="button" disabled>
+                  Download selected (<span id="detected-selected-count">0</span>)
+                </button>
+              </div>
+            </div>
+            <div id="detected-list" class="detected-list"></div>
+          </section>
+
+          <div class="list-toolbar">
+            <div class="filter-chips" id="filter-chips" role="group" aria-label="Filter downloads">
+              <button type="button" class="chip active" data-filter="all">All</button>
+              <button type="button" class="chip" data-filter="active">Active</button>
+              <button type="button" class="chip" data-filter="downloading">Downloading</button>
+              <button type="button" class="chip" data-filter="queued">Queued</button>
+              <button type="button" class="chip" data-filter="paused">Paused</button>
+              <button type="button" class="chip" data-filter="completed">Completed</button>
+              <button type="button" class="chip" data-filter="failed">Failed</button>
+              <button type="button" class="chip" data-filter="cancelled">Cancelled</button>
+            </div>
+            <div class="toolbar-right">
+              <div class="search-field">
+                <span data-icon="search"></span>
+                <input id="search-input" type="search" placeholder="Search name, URL, hash…" aria-label="Search downloads">
+              </div>
+              <select id="sort-select" class="select" aria-label="Sort downloads">
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="name-asc">Filename A–Z</option>
+                <option value="name-desc">Filename Z–A</option>
+                <option value="size-desc">Largest first</option>
+                <option value="size-asc">Smallest first</option>
+                <option value="status">Status</option>
+              </select>
+              <button id="clear-finished" class="btn btn-ghost btn-small" type="button" title="Remove completed, failed and canceled records from history">Clear finished</button>
+            </div>
+          </div>
+
+          <div class="download-list" id="download-list"></div>
+          <div class="empty-state" id="empty-state" hidden>
+            <div class="empty-icon" data-icon="inbox"></div>
+            <h3 id="empty-title">No downloads yet</h3>
+            <p id="empty-text">Paste a file URL above, click a download link on any page, or right-click a link and choose “Download link with File Downloader”.</p>
+          </div>
+        </section>
+
+        <!-- Settings view -->
+        <section class="view" id="view-settings" hidden>
+          <header class="view-head">
+            <div>
+              <p class="eyebrow">Preferences</p>
+              <h2>Settings</h2>
+              <p class="head-subtitle">Changes are saved automatically and apply to new downloads immediately.</p>
+            </div>
+            <span class="settings-saved" id="settings-status" aria-live="polite">Saved</span>
+          </header>
+
+          <div class="settings-grid">
+            <section class="settings-card">
+              <div class="settings-card-head">
+                <span class="settings-icon" data-icon="bolt"></span>
+                <div>
+                  <h3>Connections &amp; performance</h3>
+                  <p>Control how files are split and how aggressively they are fetched.</p>
+                </div>
+              </div>
+              <div class="settings-fields two-col">
+                <label class="field">
+                  <span class="field-label">Maximum concurrent downloads</span>
+                  <input data-setting="maxConcurrentDownloads" type="number" min="1" max="10" step="1">
+                  <span class="field-hint">Files downloading at the same time (1–10).</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Connections per download</span>
+                  <input data-setting="connectionsPerDownload" type="number" min="1" max="8" step="1">
+                  <span class="field-hint">Parallel Range requests per large file (1–8).</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Maximum segment size</span>
+                  <div class="input-unit"><input data-setting="maxChunkSizeMb" type="number" min="1" max="64" step="1"><span>MB</span></div>
+                  <span class="field-hint">Segments are sized ~4× smaller than the file divided by connections, capped here.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Multi-connection threshold</span>
+                  <div class="input-unit"><input data-setting="chunkThresholdMb" type="number" min="1" max="100" step="1"><span>MB</span></div>
+                  <span class="field-hint">Files smaller than this are fetched in one request.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Retry attempts per segment</span>
+                  <input data-setting="maxRetries" type="number" min="0" max="10" step="1">
+                  <span class="field-hint">Failed segments retry with exponential backoff.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Connection timeout</span>
+                  <div class="input-unit"><input data-setting="connectionTimeoutMs" data-scale="1000" type="number" min="5" max="120" step="1"><span>s</span></div>
+                  <span class="field-hint">Time allowed for connect and between incoming data chunks.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Initial retry delay</span>
+                  <div class="input-unit"><input data-setting="retryBaseDelayMs" data-scale="1000" type="number" min="0.2" max="10" step="0.1"><span>s</span></div>
+                  <span class="field-hint">Backoff doubles after each failed attempt.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Maximum retry delay</span>
+                  <div class="input-unit"><input data-setting="retryMaxDelayMs" data-scale="1000" type="number" min="1" max="120" step="1"><span>s</span></div>
+                  <span class="field-hint">Upper bound for exponential backoff.</span>
+                </label>
+              </div>
+            </section>
+
+            <section class="settings-card">
+              <div class="settings-card-head">
+                <span class="settings-icon" data-icon="folder"></span>
+                <div>
+                  <h3>File organisation</h3>
+                  <p>Choose where files go, how they are named, and how duplicates are handled.</p>
+                </div>
+              </div>
+
+              <div class="destination-options" role="radiogroup" aria-label="Download destination">
+                <label class="choice-card">
+                  <input type="radio" name="destination" id="dest-browser" value="browser">
+                  <span class="choice-icon" data-icon="download"></span>
+                  <span class="choice-body">
+                    <strong>Chrome Downloads folder</strong>
+                    <small>Open and “Show in folder” work directly with Chrome’s download system.</small>
+                  </span>
+                </label>
+                <label class="choice-card">
+                  <input type="radio" name="destination" id="dest-custom" value="custom">
+                  <span class="choice-icon" data-icon="folder"></span>
+                  <span class="choice-body">
+                    <strong>Custom folder</strong>
+                    <small>Write directly to a folder you pick (File System Access API).</small>
+                  </span>
+                </label>
+              </div>
+
+              <div class="custom-folder-row" id="custom-folder-row">
+                <div class="custom-folder-info">
+                  <span class="custom-folder-label">Selected folder</span>
+                  <strong id="custom-dir-name">No folder selected</strong>
+                  <span class="folder-permission" id="custom-dir-status">Not connected</span>
+                </div>
+                <div class="custom-folder-actions">
+                  <button class="btn btn-small btn-ghost" id="choose-folder" type="button">Choose folder…</button>
+                  <button class="btn btn-small btn-ghost" id="reauthorize-folder" type="button" hidden>Re-authorize</button>
+                  <button class="btn btn-small btn-ghost danger-text" id="forget-folder" type="button" hidden>Forget</button>
+                </div>
+              </div>
+              <p class="field-hint custom-folder-hint" id="custom-folder-hint">Chrome may ask for permission to write to the folder each time the browser restarts. Without permission, downloads fall back to Chrome’s Downloads folder.</p>
+
+              <div class="settings-fields">
+                <label class="field">
+                  <span class="field-label">Subfolder</span>
+                  <input data-setting="subdirectory" type="text" placeholder="e.g. File Downloader" maxlength="200" spellcheck="false">
+                  <span class="field-hint">Created automatically inside the destination. Use “/” for nested folders.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Filename template</span>
+                  <input data-setting="filenameTemplate" type="text" placeholder="{filename}" maxlength="120" spellcheck="false">
+                  <span class="field-hint">Tokens: <code>{filename}</code> <code>{name}</code> <code>{ext}</code> <code>{date}</code> <code>{time}</code> <code>{host}</code>. Preview: <strong id="template-preview">archive.zip</strong></span>
+                </label>
+                <div class="settings-fields two-col">
+                  <label class="field">
+                    <span class="field-label">If a file with the same name exists</span>
+                    <select data-setting="conflictAction" class="select">
+                      <option value="uniquify">Keep both — add a number, e.g. file (1).zip</option>
+                      <option value="overwrite">Overwrite the existing file</option>
+                      <option value="prompt">Ask me where to save (Chrome Downloads only)</option>
+                    </select>
+                  </label>
+                  <div class="field checkbox-stack">
+                    <label class="checkbox-row">
+                      <input data-setting="categorize" type="checkbox">
+                      <span>
+                        <strong>Sort into category folders</strong>
+                        <small>Videos, Audio, Images, Documents, Archives and Software.</small>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-card">
+              <div class="settings-card-head">
+                <span class="settings-icon" data-icon="shield"></span>
+                <div>
+                  <h3>Integrity &amp; behaviour</h3>
+                  <p>Verification is always on; notifications and restart behaviour are up to you.</p>
+                </div>
+              </div>
+              <div class="settings-fields two-col">
+                <div class="field checkbox-stack">
+                  <label class="checkbox-row">
+                    <input data-setting="notifications" type="checkbox">
+                    <span>
+                      <strong>Desktop notifications</strong>
+                      <small>Notify when a download finishes or fails.</small>
+                    </span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input data-setting="autoResumeOnStartup" type="checkbox">
+                    <span>
+                      <strong>Resume after browser restart</strong>
+                      <small>Continue queued and interrupted downloads where the server supports Range requests.</small>
+                    </span>
+                  </label>
+                </div>
+                <div class="info-tile">
+                  <span class="info-tile-icon" data-icon="hash"></span>
+                  <div>
+                    <strong>SHA-256 on every file</strong>
+                    <p>Completed files are hashed incrementally before saving. If you provide an expected digest, or the server sends a SHA-256 checksum header, a mismatch fails the download and keeps the segments so it can be retried.</p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <footer class="settings-footer">
+            <span>Chrome File Downloader · v1.0.0</span>
+            <span>Range requests require server support. Downloads are stored in your browser profile until saved.</span>
+          </footer>
+        </section>
+      </main>
+    </div>
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+    <script type="module" src="dashboard.js"></script>
+  </body>
+</html>
