@@ -38,38 +38,151 @@ async function updateBadge(state) {
   }
 }
 
+let lastNotificationStatus = null;
+
+async function recordNotificationStatus(status) {
+  lastNotificationStatus = status;
+  try {
+    await chrome.storage.local.set({ lastNotificationStatus: status });
+  } catch {
+    // Diagnostics are best-effort.
+  }
+}
+
+async function readNotificationStatus() {
+  if (lastNotificationStatus) return lastNotificationStatus;
+  try {
+    const stored = await chrome.storage.local.get("lastNotificationStatus");
+    lastNotificationStatus = stored?.lastNotificationStatus || null;
+  } catch {
+    lastNotificationStatus = null;
+  }
+  return lastNotificationStatus;
+}
+
+function createDesktopNotification(notificationId, options) {
+  return new Promise((resolve, reject) => {
+    try {
+      chrome.notifications.create(notificationId, options, (createdId) => {
+        const error = chrome.runtime.lastError?.message;
+        if (error) reject(new Error(error));
+        else resolve(createdId || notificationId);
+      });
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function getNotificationPermissionLevel() {
+  return new Promise((resolve) => {
+    try {
+      chrome.notifications.getPermissionLevel((level) => resolve(level || "unknown"));
+    } catch {
+      resolve("unknown");
+    }
+  });
+}
+
+function desktopNotificationOptions({ title, message, priority = 1, requireInteraction = true }) {
+  return {
+    type: "basic",
+    iconUrl: chrome.runtime.getURL("icons/icon128.png"),
+    title,
+    message: String(message || "").slice(0, 240),
+    contextMessage: "Chrome File Downloader",
+    priority,
+    requireInteraction,
+    silent: false,
+    isClickable: true
+  };
+}
+
+async function showDesktopNotification({ kind, title, message, priority = 1, requireInteraction = true }) {
+  const permission = await getNotificationPermissionLevel();
+  if (permission !== "granted") {
+    const error =
+      "Desktop notifications are blocked for this extension. Enable notifications for Chrome File Downloader in Chrome and your system settings.";
+    await recordNotificationStatus({ ok: false, kind, title, message, error, permission, at: Date.now() });
+    throw new Error(error);
+  }
+  const notificationId = `fd-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    const createdId = await createDesktopNotification(
+      notificationId,
+      desktopNotificationOptions({ title, message, priority, requireInteraction })
+    );
+    await recordNotificationStatus({
+      ok: true,
+      kind,
+      title,
+      message,
+      notificationId: createdId,
+      permission,
+      at: Date.now()
+    });
+    return createdId;
+  } catch (error) {
+    const text = error?.message || String(error);
+    await recordNotificationStatus({ ok: false, kind, title, message, error: text, permission, at: Date.now() });
+    throw error;
+  }
+}
+
 async function notifyFinished(download, success) {
-  if (!engine.settings.notifications) return;
   let title = "Download complete";
   let message = `${download.filename} was saved${download.integrity === "verified" ? " and verified with SHA-256" : ""}.`;
   if (!success) {
     title = download.failureCode === "CHECKSUM_MISMATCH" ? "Integrity check failed" : "Download failed";
     message = `${download.filename}: ${download.error || "The download failed."}`;
   }
-  try {
-    await chrome.notifications.create(`fd-${download.id}-${Date.now()}`, {
-      type: "basic",
-      iconUrl: chrome.runtime.getURL("icons/icon128.png"),
+  if (!engine.settings.notifications) {
+    await recordNotificationStatus({
+      ok: false,
+      skipped: true,
+      kind: "download",
       title,
-      message: message.slice(0, 240),
-      priority: success ? 0 : 2
+      message,
+      error: "Desktop notifications are turned off.",
+      at: Date.now()
+    });
+    return;
+  }
+  try {
+    await showDesktopNotification({
+      kind: "download",
+      title,
+      message,
+      priority: success ? 1 : 2
     });
   } catch (error) {
-    console.warn("Could not show notification:", error);
+    console.error("Could not show download notification:", error);
   }
 }
 
 async function notifySimple(title, message) {
   if (!engine.settings.notifications) return;
   try {
-    await chrome.notifications.create(`fd-info-${Date.now()}`, {
-      type: "basic",
-      iconUrl: chrome.runtime.getURL("icons/icon128.png"),
-      title,
-      message
-    });
-  } catch {
-    // Notifications are optional.
+    await showDesktopNotification({ kind: "info", title, message, priority: 1, requireInteraction: false });
+  } catch (error) {
+    console.warn("Could not show notification:", error);
+  }
+}
+
+async function testDesktopNotification() {
+  await ready;
+  if (!engine.settings.notifications) {
+    const error = "Desktop notifications are turned off. Enable the Desktop notifications checkbox first.";
+    await recordNotificationStatus({ ok: false, kind: "test", title: "Test notification", message: "", error, at: Date.now() });
+    return { ok: false, permission: await getNotificationPermissionLevel(), error };
+  }
+  const title = "File Downloader notifications are working";
+  const message = "You will be notified here when a download finishes or fails.";
+  try {
+    const notificationId = await showDesktopNotification({ kind: "test", title, message, priority: 1 });
+    return { ok: true, permission: "granted", notificationId };
+  } catch (error) {
+    return { ok: false, error: error?.message || "Could not create a test notification." };
   }
 }
 
@@ -413,6 +526,12 @@ async function handleMessage(message, sender) {
       const settings = await engine.updateSettings(message.patch || {});
       return { ok: true, settings, state: engine.getPublicState() };
     }
+    case "TEST_NOTIFICATION": {
+      return testDesktopNotification();
+    }
+    case "GET_NOTIFICATION_STATUS": {
+      return { ok: true, status: await readNotificationStatus() };
+    }
     case "OPEN_DOWNLOAD": {
       return openDownload(message.id);
     }
@@ -475,6 +594,18 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   ready
     .then(() => engine.handleWatchdog())
     .catch((error) => console.error("Watchdog failed:", error));
+});
+
+chrome.notifications.onClicked.addListener((notificationId) => {
+  if (typeof notificationId !== "string" || !notificationId.startsWith("fd-")) return;
+  void chrome.notifications.clear(notificationId);
+  void openManagerWindow({ focus: true });
+});
+
+chrome.notifications.onButtonClicked.addListener((notificationId) => {
+  if (typeof notificationId !== "string" || !notificationId.startsWith("fd-")) return;
+  void chrome.notifications.clear(notificationId);
+  void openManagerWindow({ focus: true });
 });
 
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {

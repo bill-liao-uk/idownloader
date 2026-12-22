@@ -412,6 +412,14 @@ export class DownloadEngine {
     };
   }
 
+  #emitFinished(record, success) {
+    try {
+      this.onFinished?.(this.publicDownload(record), success);
+    } catch (error) {
+      console.error("Finished-download hook failed:", error);
+    }
+  }
+
   getPublicState() {
     return {
       revision: this.revision,
@@ -786,7 +794,7 @@ export class DownloadEngine {
     }
     this.emitState(true);
     this.persistNowQuiet();
-    this.onFinished?.(this.publicDownload(record), false);
+    this.#emitFinished(record, false);
     this.updateWatchdog();
   }
 
@@ -1655,11 +1663,11 @@ export class DownloadEngine {
     record.eta = null;
     record.retryAt = null;
     record.progress = 1;
+    this.#emitFinished(record, true);
     await db.deleteChunksForDownload(record.id).catch(() => {});
     await this.persistNowQuiet();
     this.emitState(true);
     this.updateWatchdog();
-    this.onFinished?.(this.publicDownload(record), true);
   }
 
   async #completeChromeSave(record, item) {
@@ -1684,6 +1692,7 @@ export class DownloadEngine {
     record.eta = null;
     record.retryAt = null;
     record.progress = 1;
+    this.#emitFinished(record, true);
     const objectUrl = record.objectUrl;
     record.objectUrl = null;
     await db.deleteChunksForDownload(record.id).catch(() => {});
@@ -1693,7 +1702,6 @@ export class DownloadEngine {
     if (objectUrl) revokeObjectUrl(objectUrl);
     this.updateWatchdog();
     this.schedule();
-    this.onFinished?.(this.publicDownload(record), true);
   }
 
   async #interruptChromeSave(record, item) {
@@ -1737,7 +1745,7 @@ export class DownloadEngine {
     this.emitState(true);
     this.updateWatchdog();
     this.schedule();
-    this.onFinished?.(this.publicDownload(record), false);
+    this.#emitFinished(record, false);
   }
 
   async reconcileSavingDownloads() {
@@ -1768,7 +1776,7 @@ export class DownloadEngine {
         });
         await this.persistNowQuiet();
         this.emitState(true);
-        this.onFinished?.(this.publicDownload(record), false);
+        this.#emitFinished(record, false);
         continue;
       }
       if (item.state === "complete") await this.#completeChromeSave(record, item);

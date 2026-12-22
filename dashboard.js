@@ -143,6 +143,8 @@ const els = {
   chooseFolder: $("choose-folder"),
   reauthorizeFolder: $("reauthorize-folder"),
   forgetFolder: $("forget-folder"),
+  testNotification: $("test-notification"),
+  notificationStatus: $("notification-status"),
   toastContainer: $("toast-container")
 };
 
@@ -290,6 +292,7 @@ function setView(view, { updateHash = true } = {}) {
     syncSettingsForm(false);
     syncDestinationRadios();
     void refreshCustomFolder();
+    void refreshNotificationStatus();
   } else {
     startPollingIfBusy();
   }
@@ -1329,6 +1332,54 @@ function wireSettings() {
   els.forgetFolder.addEventListener("click", () => {
     void forgetCustomFolder();
   });
+  els.testNotification?.addEventListener("click", () => {
+    void sendTestNotification();
+  });
+}
+
+async function refreshNotificationStatus() {
+  const node = els.notificationStatus;
+  if (!node) return;
+  try {
+    const response = await send({ type: "GET_NOTIFICATION_STATUS" });
+    const status = response.status;
+    if (!status) {
+      node.textContent = "No notification sent yet.";
+      node.className = "notification-status";
+      return;
+    }
+    const time = new Date(status.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    if (status.ok) {
+      node.textContent = `Last notification sent at ${time}: ${status.title}`;
+      node.className = "notification-status success";
+    } else if (status.skipped) {
+      node.textContent = `Last notification skipped at ${time}: ${status.error || "Notifications are turned off."}`;
+      node.className = "notification-status error";
+    } else {
+      node.textContent = `Last notification failed at ${time}: ${status.error || "Unknown error"}`;
+      node.className = "notification-status error";
+    }
+  } catch {
+    // Diagnostics are optional.
+  }
+}
+
+async function sendTestNotification() {
+  const button = els.testNotification;
+  if (!button) return;
+  button.disabled = true;
+  try {
+    await send({ type: "TEST_NOTIFICATION" });
+    toast(
+      "Test notification sent. It stays visible until you dismiss or click it.",
+      "success"
+    );
+  } catch (error) {
+    toast(error?.message || "Could not show a test notification.", "error");
+  } finally {
+    button.disabled = false;
+    void refreshNotificationStatus();
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1484,6 +1535,7 @@ function wireRuntimeEvents() {
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type === "STATE_UPDATE" && message.state) {
       applyState(message.state);
+      if (currentView === "settings") void refreshNotificationStatus();
     }
     return false;
   });
@@ -1495,6 +1547,7 @@ function wireRuntimeEvents() {
         void refreshDetected();
       } else {
         void refreshCustomFolder();
+        void refreshNotificationStatus();
       }
     }
   });
@@ -1505,6 +1558,7 @@ function wireRuntimeEvents() {
       focusRefreshTimer = null;
       void refreshState();
       if (currentView === "downloads") void refreshDetected();
+      else void refreshNotificationStatus();
     }, 400);
   });
 

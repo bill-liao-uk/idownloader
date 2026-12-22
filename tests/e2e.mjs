@@ -890,6 +890,42 @@ async function main() {
       console.log(`   ok: removed one card and cleared ${cleared.removed} finished record(s)`);
     }
 
+    /* ---------------------------------------------------------------- */
+    console.log("14. Desktop notifications fire for completed downloads...");
+    {
+      const before = await page.evaluate(() => chrome.notifications.getAll());
+
+      await updateSettings({ notifications: false });
+      const disabledTest = await sendRaw(page, { type: "TEST_NOTIFICATION" });
+      assert.equal(disabledTest.ok, false);
+      assert.match(disabledTest.error, /turned off/i);
+
+      await updateSettings({ notifications: true });
+      const testNotification = await api(page, { type: "TEST_NOTIFICATION" });
+      assert.equal(testNotification.ok, true);
+      assert.ok(testNotification.notificationId, "test notification id returned");
+
+      const file = files.get("/files/digest.bin");
+      const { downloads } = await enqueue(page, { url: `${base}/files/digest.bin`, filename: "notify.bin" });
+      const id = downloads[0].id;
+      const record = await waitForDownload(page, id, "completed", { timeout: 30000 });
+      await verifySavedFile(record, file.data, downloadDir);
+      await sleep(400);
+
+      const after = await page.evaluate(() => chrome.notifications.getAll());
+      const created = Object.keys(after).filter((key) => !(key in before));
+      assert.ok(
+        created.some((key) => key.startsWith("fd-download-")),
+        `expected a completion notification, got ${JSON.stringify(created)}`
+      );
+      const status = await api(page, { type: "GET_NOTIFICATION_STATUS" });
+      assert.equal(status.status.ok, true);
+      assert.equal(status.status.kind, "download");
+      assert.match(status.status.title, /Download complete/i);
+      console.log(`   ok: created test notification and completion notification (${created.length} new)`);
+      await updateSettings({ notifications: false });
+    }
+
     console.log("\nAll E2E checks passed.");
   } catch (error) {
     failed = true;

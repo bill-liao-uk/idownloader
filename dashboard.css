@@ -1880,6 +1880,35 @@ svg {
   justify-content: center;
 }
 
+.notification-test-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-left: 27px;
+}
+
+.notification-test-row .field-hint {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+.notification-status {
+  margin: 0;
+  padding-left: 27px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
+.notification-status.success {
+  color: #15803d;
+}
+
+.notification-status.error {
+  color: #b91c1c;
+}
+
 .checkbox-row {
   display: flex;
   align-items: flex-start;
