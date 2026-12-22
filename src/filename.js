@@ -114,17 +114,50 @@ export function inferMimeFromFilename(name) {
   return EXTENSION_MIME_TYPES[extensionOf(name)] || "application/octet-stream";
 }
 
+export function splitFilenameExtension(filename) {
+  const name = String(filename || "");
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1 || name.length - dot > 16) {
+    return { stem: name, ext: "" };
+  }
+  return { stem: name.slice(0, dot), ext: name.slice(dot) };
+}
+
+/**
+ * Build a duplicate filename in the form "name(1).ext".
+ */
+export function numberedFilename(filename, index) {
+  const safe = sanitizeFilename(filename || "download");
+  const { stem, ext } = splitFilenameExtension(safe);
+  const suffix = `(${index})`;
+  const maxStem = Math.max(1, MAX_FILENAME_LENGTH - suffix.length - ext.length);
+  return `${stem.slice(0, maxStem)}${suffix}${ext}`;
+}
+
+function extensionFromUrl(url) {
+  const name = filenameFromUrl(url);
+  if (!name) return "";
+  return extensionOf(sanitizeFilename(decodeComponentSafe(name), ""));
+}
+
 /**
  * Decide the initial filename from an explicit hint, Content-Disposition,
- * the URL path, and the MIME type (in that order).
+ * the URL path, and the MIME type. The original extension is always kept.
  */
 export function resolveFilename({ preferredName, disposition, finalUrl, mimeType, url }) {
   const fromDisposition = parseContentDisposition(disposition);
-  const fromUrl = filenameFromUrl(finalUrl || url);
-  let candidate = preferredName || fromDisposition || fromUrl || "download";
-  candidate = sanitizeFilename(decodeComponentSafe(candidate));
+  const fromFinalUrl = filenameFromUrl(finalUrl);
+  const fromOriginalUrl = filenameFromUrl(url);
+  const source = [preferredName, fromDisposition, fromFinalUrl, fromOriginalUrl].find(
+    (value) => typeof value === "string" && value.trim()
+  );
+  let candidate = sanitizeFilename(decodeComponentSafe(source || "download"));
   if (!extensionOf(candidate)) {
-    const ext = inferExtensionFromMime(mimeType);
+    const ext =
+      extensionFromUrl(finalUrl) ||
+      extensionFromUrl(url) ||
+      extensionOf(sanitizeFilename(decodeComponentSafe(fromDisposition || ""), "")) ||
+      inferExtensionFromMime(mimeType);
     if (ext) candidate = `${candidate}.${ext}`;
   }
   return candidate;

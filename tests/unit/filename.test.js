@@ -7,11 +7,13 @@ import {
   filenameFromUrl,
   inferExtensionFromMime,
   inferMimeFromFilename,
+  numberedFilename,
   parseContentDisposition,
   renderFilename,
   resolveFilename,
   sanitizeFilename,
-  sanitizeFolderSegment
+  sanitizeFolderSegment,
+  splitFilenameExtension
 } from "../../src/filename.js";
 import { DEFAULT_SETTINGS } from "../../src/constants.js";
 
@@ -108,6 +110,45 @@ test("resolveFilename prefers explicit name, then disposition, then URL, then MI
     }),
     "download.bin"
   );
+});
+
+test("resolveFilename keeps the original filename and extension", () => {
+  const pdfUrl =
+    "https://raw.githubusercontent.com/GunterMueller/Books-3/master/Design%20Patterns%20Elements%20of%20Reusable%20Object-Oriented%20Software.pdf";
+  assert.equal(
+    resolveFilename({
+      disposition: "",
+      finalUrl: pdfUrl,
+      url: "https://github.com/GunterMueller/Books-3/blob/master/Design%20Patterns%20Elements%20of%20Reusable%20Object-Oriented%20Software.pdf",
+      mimeType: "application/octet-stream"
+    }),
+    "Design Patterns Elements of Reusable Object-Oriented Software.pdf"
+  );
+  assert.equal(
+    resolveFilename({
+      preferredName: "manual-name",
+      disposition: "",
+      finalUrl: pdfUrl,
+      mimeType: "application/octet-stream"
+    }),
+    "manual-name.pdf"
+  );
+  assert.equal(
+    resolveFilename({
+      disposition: 'attachment; filename="report"',
+      finalUrl: "https://example.com/files/report.pdf",
+      mimeType: "application/octet-stream"
+    }),
+    "report.pdf"
+  );
+});
+
+test("numberedFilename appends the counter before the extension", () => {
+  assert.deepEqual(splitFilenameExtension("archive.tar.gz"), { stem: "archive.tar", ext: ".gz" });
+  assert.equal(numberedFilename("file.pdf", 1), "file(1).pdf");
+  assert.equal(numberedFilename("file.pdf", 12), "file(12).pdf");
+  assert.equal(numberedFilename("README", 2), "README(2)");
+  assert.equal(numberedFilename(".hidden", 1), "hidden(1)");
 });
 
 test("renderFilename replaces tokens and preserves extensions", () => {

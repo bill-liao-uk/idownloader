@@ -1,12 +1,7 @@
 import * as db from "./src/db.js";
+import { numberedFilename } from "./src/filename.js";
 
 const OPEN_URL_LIFETIME_MS = 5 * 60 * 1000;
-
-function extensionParts(filename) {
-  const dot = filename.lastIndexOf(".");
-  if (dot <= 0 || filename.length - dot > 16) return { stem: filename, ext: "" };
-  return { stem: filename.slice(0, dot), ext: filename.slice(dot) };
-}
 
 async function buildBlob(downloadId, mimeType, totalSize) {
   const records = await db.getChunks(downloadId);
@@ -44,12 +39,11 @@ async function fileExists(directory, name) {
 
 async function uniqueFilename(directory, filename) {
   if (!(await fileExists(directory, filename))) return filename;
-  const { stem, ext } = extensionParts(filename);
   for (let index = 1; index < 500; index += 1) {
-    const candidate = `${stem} (${index})${ext}`;
+    const candidate = numberedFilename(filename, index);
     if (!(await fileExists(directory, candidate))) return candidate;
   }
-  return `${stem} (${Date.now()})${ext}`;
+  return numberedFilename(filename, Date.now());
 }
 
 async function getReadWritePermission(handle) {

@@ -499,6 +499,12 @@ function renderCustomFolder() {
   els.chooseFolder.textContent = handle ? "Change folder…" : "Choose folder…";
 }
 
+function isBlockedFolderPickerError(error) {
+  const name = String(error?.name || "");
+  const message = String(error?.message || "");
+  return name === "SecurityError" || /can.t open this folder|blocked|not allowed|sensitive/i.test(message);
+}
+
 async function chooseCustomFolder() {
   if (typeof window.showDirectoryPicker !== "function") {
     toast("This browser does not support choosing a custom folder. Use the Chrome Downloads destination instead.", "error");
@@ -535,7 +541,14 @@ async function chooseCustomFolder() {
   } catch (error) {
     if (error?.name !== "AbortError") {
       console.warn("Folder picker failed:", error);
-      toast(error?.message || "The folder could not be selected.", "error");
+      if (isBlockedFolderPickerError(error)) {
+        toast(
+          "Chrome blocks selecting the system Downloads, Documents, Desktop, or home folder itself. Use the Chrome Downloads folder option, or choose a subfolder inside it.",
+          "error"
+        );
+      } else {
+        toast(error?.message || "The folder could not be selected.", "error");
+      }
     }
     syncDestinationRadios();
     return false;

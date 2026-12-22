@@ -95,3 +95,25 @@ export function safeHttpUrl(raw, base) {
     return null;
   }
 }
+
+const GITHUB_BLOB_PATH = /^\/([^/]+)\/([^/]+)\/blob\/(.+)$/;
+
+/**
+ * Convert GitHub "blob" page URLs into direct raw-file URLs so the actual
+ * file is downloaded instead of the HTML viewer page.
+ */
+export function normalizeDownloadUrl(raw) {
+  const href = safeHttpUrl(raw);
+  if (!href) return href;
+  let url;
+  try {
+    url = new URL(href);
+  } catch {
+    return href;
+  }
+  const host = url.hostname.toLowerCase();
+  if (host !== "github.com" && host !== "www.github.com") return url.href;
+  const match = url.pathname.match(GITHUB_BLOB_PATH);
+  if (!match) return url.href;
+  return `https://raw.githubusercontent.com/${match[1]}/${match[2]}/${match[3]}`;
+}

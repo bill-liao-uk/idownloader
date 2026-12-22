@@ -248,7 +248,7 @@
                   <span class="choice-icon" data-icon="download"></span>
                   <span class="choice-body">
                     <strong>Chrome Downloads folder</strong>
-                    <small>Open and “Show in folder” work directly with Chrome’s download system.</small>
+                    <small>Writes directly into your system Downloads folder. Open and “Show in folder” work with Chrome’s download system.</small>
                   </span>
                 </label>
                 <label class="choice-card">
@@ -273,7 +273,7 @@
                   <button class="btn btn-small btn-ghost danger-text" id="forget-folder" type="button" hidden>Forget</button>
                 </div>
               </div>
-              <p class="field-hint custom-folder-hint" id="custom-folder-hint">Chrome may ask for permission to write to the folder each time the browser restarts. Without permission, downloads fall back to Chrome’s Downloads folder.</p>
+              <p class="field-hint custom-folder-hint" id="custom-folder-hint">Chrome blocks choosing the system Downloads, Documents, Desktop, or home folder itself as a custom folder (“Can’t open this folder”). Pick a subfolder such as Downloads/File Downloader, or use the Chrome Downloads folder option above (clear Subfolder to save directly in Downloads). Chrome may ask for permission again after a browser restart; without permission, downloads fall back to Chrome’s Downloads folder.</p>
 
               <div class="settings-fields">
                 <label class="field">
@@ -290,7 +290,7 @@
                   <label class="field">
                     <span class="field-label">If a file with the same name exists</span>
                     <select data-setting="conflictAction" class="select">
-                      <option value="uniquify">Keep both — add a number, e.g. file (1).zip</option>
+                      <option value="uniquify">Keep both — add a number, e.g. file(1).zip</option>
                       <option value="overwrite">Overwrite the existing file</option>
                       <option value="prompt">Ask me where to save (Chrome Downloads only)</option>
                     </select>

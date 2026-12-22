@@ -477,6 +477,17 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     .catch((error) => console.error("Watchdog failed:", error));
 });
 
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  const record = engine.findSavingByObjectUrl(item?.url);
+  if (!record) return;
+  const filename = record.relativePath || record.saveName || record.filename;
+  if (!filename) return;
+  suggest({
+    filename,
+    conflictAction: engine.settings.conflictAction === "overwrite" ? "overwrite" : "uniquify"
+  });
+});
+
 chrome.downloads.onChanged.addListener((delta) => {
   // Only events for saves initiated by this extension are relevant.
   if (!delta?.state && !delta?.filename) return;

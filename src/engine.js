@@ -9,11 +9,12 @@ import {
 } from "./constants.js";
 import { chunkLength, isChunkComplete, planChunks } from "./chunk-plan.js";
 import * as db from "./db.js";
-import { baseName, makeId, safeHttpUrl } from "./format.js";
+import { baseName, makeId, normalizeDownloadUrl, safeHttpUrl } from "./format.js";
 import {
   buildSavePath,
   filenameFromUrl,
   inferMimeFromFilename,
+  numberedFilename,
   resolveFilename,
   sanitizeFilename
 } from "./filename.js";
@@ -174,6 +175,7 @@ export class DownloadEngine {
     this.activeTasks = new Map();
     this.ready = null;
     this.persistChain = Promise.resolve();
+    this.saveNamingChain = Promise.resolve();
     this.persistTimer = null;
     this.emitTimer = null;
     this.scheduling = false;
@@ -890,7 +892,8 @@ export class DownloadEngine {
         options.referrer = record.referrer;
         options.referrerPolicy = "strict-origin-when-cross-origin";
       }
-      response = await fetch(record.url, options);
+      const requestUrl = normalizeDownloadUrl(record.url);
+      response = await fetch(requestUrl, options);
       clearTimeout(timer);
       timer = null;
 
@@ -936,7 +939,7 @@ export class DownloadEngine {
         });
       }
 
-      const finalUrl = response.url || record.url;
+      const finalUrl = response.url || requestUrl;
       const mimeType = (headers.get("content-type") || "").split(";")[0].trim().toLowerCase() || "application/octet-stream";
       const disposition = headers.get("content-disposition") || "";
       const filename = resolveFilename({
@@ -1504,13 +1507,26 @@ export class DownloadEngine {
       throw abortError();
     }
 
+    let chromePath = {
+      filename: response.filename || pathInfo.filename,
+      folder: pathInfo.folder,
+      relativePath: response.relativePath || pathInfo.relativePath
+    };
+    if (this.settings.conflictAction === "uniquify") {
+      chromePath = await this.#uniqueChromePath(record, pathInfo);
+      if (token.controller.signal.aborted) {
+        revokeObjectUrl(objectUrl);
+        throw abortError();
+      }
+    }
+
     token.saving = true;
     record.status = STATUS.SAVING;
     record.phase = "saving";
     record.objectUrl = objectUrl;
-    record.saveName = response.filename || pathInfo.filename;
-    record.folder = pathInfo.folder;
-    record.relativePath = response.relativePath || pathInfo.relativePath;
+    record.saveName = chromePath.filename;
+    record.folder = chromePath.folder;
+    record.relativePath = chromePath.relativePath;
     record.updatedAt = Date.now();
     this.emitState(true);
     await this.persistNowQuiet();
@@ -1550,6 +1566,62 @@ export class DownloadEngine {
     } catch {
       // The onChanged listener (or the watchdog) will reconcile the final state.
     }
+  }
+
+  async #withSaveNamingLock(task) {
+    const previous = this.saveNamingChain;
+    let release;
+    const lock = new Promise((resolve) => {
+      release = resolve;
+    });
+    this.saveNamingChain = lock;
+    await previous;
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  }
+
+  async #uniqueChromePath(record, pathInfo) {
+    return this.#withSaveNamingLock(async () => {
+      const folder = pathInfo.folder || "";
+      const folderLower = folder.toLowerCase();
+      const existing = new Set();
+      for (const other of this.downloads.values()) {
+        if (other.id === record.id || !other.relativePath) continue;
+        if (![STATUS.COMPLETED, STATUS.SAVING, STATUS.MERGING].includes(other.status)) continue;
+        if (String(other.folder || "").toLowerCase() !== folderLower) continue;
+        existing.add(baseName(other.relativePath).toLowerCase());
+      }
+      try {
+        const items = await chrome.downloads.search({ exists: true });
+        const marker = folderLower ? `/${folderLower}/` : null;
+        for (const item of items || []) {
+          if (!item?.filename) continue;
+          const normalized = String(item.filename).replace(/\\/g, "/").toLowerCase();
+          if (marker && !normalized.includes(marker)) continue;
+          existing.add(baseName(normalized));
+        }
+      } catch {
+        // History lookup is best-effort.
+      }
+      let filename = pathInfo.filename;
+      if (existing.has(filename.toLowerCase())) {
+        for (let index = 1; index < 10000; index += 1) {
+          const candidate = numberedFilename(pathInfo.filename, index);
+          if (!existing.has(candidate.toLowerCase())) {
+            filename = candidate;
+            break;
+          }
+        }
+      }
+      const relativePath = folder ? `${folder}/${filename}` : filename;
+      record.saveName = filename;
+      record.folder = folder;
+      record.relativePath = relativePath;
+      return { filename, folder, relativePath };
+    });
   }
 
   async #tryOffscreen(message) {
@@ -2025,6 +2097,14 @@ export class DownloadEngine {
 
   getRecord(id) {
     return this.downloads.get(id) || null;
+  }
+
+  findSavingByObjectUrl(url) {
+    if (!url) return null;
+    for (const record of this.downloads.values()) {
+      if (record.status === STATUS.SAVING && record.objectUrl === url) return record;
+    }
+    return null;
   }
 }
 

@@ -605,7 +605,7 @@ async function main() {
       const records = [];
       for (const download of downloads) records.push(await waitForDownload(page, download.id, "completed"));
       const names = records.map((record) => path.basename(record.savedPath)).sort();
-      assert.deepEqual(names, ["dupe (1).bin", "dupe.bin"]);
+      assert.deepEqual(names, ["dupe(1).bin", "dupe.bin"]);
       for (const record of records) await verifySavedFile(record, file.data, downloadDir);
       console.log(`   ok: saved as ${names.join(" and ")}`);
     }
