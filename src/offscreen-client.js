@@ -13,8 +13,8 @@ export async function ensureOffscreen() {
     creating = chrome.offscreen
       .createDocument({
         url: OFFSCREEN_PATH,
-        reasons: ["BLOBS"],
-        justification: "Assemble downloaded segments into a Blob and save the finished file."
+        reasons: ["BLOBS", "AUDIO_PLAYBACK"],
+        justification: "Assemble downloaded segments into a Blob, save files, and play notification sounds."
       })
       .catch((error) => {
         if (!/already exists|single offscreen/i.test(String(error?.message || error))) throw error;

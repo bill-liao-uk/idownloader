@@ -93,9 +93,21 @@ function desktopNotificationOptions({ title, message, priority = 1, requireInter
     contextMessage: "Chrome File Downloader",
     priority,
     requireInteraction,
-    silent: false,
+    silent: true,
     isClickable: true
   };
+}
+
+async function playNotificationSound() {
+  try {
+    const response = await offscreenRequest({ type: "PLAY_NOTIFICATION_SOUND" });
+    if (!response?.ok) {
+      return { sound: "failed", soundError: response?.error || "Could not play notification sound." };
+    }
+    return { sound: "played", soundError: null };
+  } catch (error) {
+    return { sound: "failed", soundError: error?.message || String(error) };
+  }
 }
 
 async function showDesktopNotification({ kind, title, message, priority = 1, requireInteraction = true }) {
@@ -112,6 +124,7 @@ async function showDesktopNotification({ kind, title, message, priority = 1, req
       notificationId,
       desktopNotificationOptions({ title, message, priority, requireInteraction })
     );
+    const sound = await playNotificationSound();
     await recordNotificationStatus({
       ok: true,
       kind,
@@ -119,6 +132,7 @@ async function showDesktopNotification({ kind, title, message, priority = 1, req
       message,
       notificationId: createdId,
       permission,
+      ...sound,
       at: Date.now()
     });
     return createdId;

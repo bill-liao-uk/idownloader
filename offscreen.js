@@ -130,6 +130,28 @@ async function openCustomFile(message) {
   return { ok: true, objectUrl };
 }
 
+let notificationAudio = null;
+
+async function playNotificationSound() {
+  try {
+    if (!notificationAudio) {
+      notificationAudio = new Audio(chrome.runtime.getURL("sounds/notification.wav"));
+      notificationAudio.preload = "auto";
+      notificationAudio.volume = 0.85;
+    }
+    try {
+      notificationAudio.pause();
+      notificationAudio.currentTime = 0;
+    } catch {
+      // Ignore rewind errors on a not-yet-loaded element.
+    }
+    await notificationAudio.play();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error?.message || String(error) };
+  }
+}
+
 async function handleMessage(message) {
   switch (message.type) {
     case "PING":
@@ -141,6 +163,8 @@ async function handleMessage(message) {
       return { ok: true };
     case "OPEN_CUSTOM_FILE":
       return openCustomFile(message);
+    case "PLAY_NOTIFICATION_SOUND":
+      return playNotificationSound();
     default:
       return { ok: false, error: `Unknown offscreen request: ${message.type}` };
   }

@@ -922,6 +922,7 @@ async function main() {
       assert.equal(status.status.ok, true);
       assert.equal(status.status.kind, "download");
       assert.match(status.status.title, /Download complete/i);
+      assert.equal(status.status.sound, "played", `notification sound should play: ${status.status.soundError || ""}`);
       console.log(`   ok: created test notification and completion notification (${created.length} new)`);
       await updateSettings({ notifications: false });
     }

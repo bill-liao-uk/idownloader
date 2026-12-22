@@ -1350,7 +1350,13 @@ async function refreshNotificationStatus() {
     }
     const time = new Date(status.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     if (status.ok) {
-      node.textContent = `Last notification sent at ${time}: ${status.title}`;
+      const soundText =
+        status.sound === "played"
+          ? " (sound played)"
+          : status.sound === "failed"
+            ? ` (sound failed: ${status.soundError || "unknown error"})`
+            : "";
+      node.textContent = `Last notification sent at ${time}: ${status.title}${soundText}`;
       node.className = "notification-status success";
     } else if (status.skipped) {
       node.textContent = `Last notification skipped at ${time}: ${status.error || "Notifications are turned off."}`;
