@@ -747,6 +747,14 @@ async function main() {
           ) || null,
         { timeout: 15000, label: "captured link download" }
       );
+      const activeTabUrl = await page.evaluate(async () => {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        return tab?.url || "";
+      });
+      assert.ok(
+        activeTabUrl.endsWith("/dashboard.html"),
+        `clicking a download link should open and focus the download window, got ${activeTabUrl}`
+      );
       const record = await waitForDownload(page, captured.id, "completed");
       assert.equal(record.sha256, sha256Hex(linkTarget.data));
       await verifySavedFile(record, linkTarget.data, downloadDir);

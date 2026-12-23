@@ -242,7 +242,8 @@ async function openManagerWindow({ focus = true } = {}) {
     url: DASHBOARD_URL,
     type: "popup",
     width: 1160,
-    height: 880
+    height: 880,
+    focused: focus
   });
   return created?.id ?? null;
 }
@@ -343,7 +344,7 @@ async function captureDownload(input, sender) {
   if (!url) throw new Error("Only http:// and https:// links can be downloaded.");
   await ready;
   try {
-    await openManagerWindow({ focus: false });
+    await openManagerWindow({ focus: true });
   } catch (error) {
     console.warn("Could not open the download window:", error);
   }
