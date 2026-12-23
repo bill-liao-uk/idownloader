@@ -1,9 +1,28 @@
 import { CONFLICT_ACTIONS, DEFAULT_SETTINGS, SETTING_LIMITS } from "./constants.js";
 import { clamp } from "./format.js";
 
+export const SETTINGS_SCHEMA_VERSION = 2;
+
 function toInteger(value, fallback) {
   const number = Number(value);
   return Number.isFinite(number) ? Math.round(number) : fallback;
+}
+
+/**
+ * Migrate settings persisted by v1, which defaulted to a nested
+ * "File Downloader/<Category>" destination. Untouched v1 defaults now save
+ * directly into the Downloads folder so completed files are immediately visible.
+ */
+export function migrateStoredSettings(raw, schemaVersion) {
+  if (!raw || typeof raw !== "object") return raw;
+  const storedVersion = Number.isFinite(Number(schemaVersion)) ? Number(schemaVersion) : 1;
+  if (storedVersion >= SETTINGS_SCHEMA_VERSION) return raw;
+  const next = { ...raw };
+  if (next.subdirectory === "File Downloader" && next.categorize === true) {
+    next.subdirectory = "";
+    next.categorize = false;
+  }
+  return next;
 }
 
 export function normalizeSettings(raw = {}) {

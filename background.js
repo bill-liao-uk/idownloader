@@ -143,9 +143,23 @@ async function showDesktopNotification({ kind, title, message, priority = 1, req
   }
 }
 
+function savedDestinationLabel(download) {
+  if (download.customDirectory && download.savedPath) {
+    const name = download.saveName || download.filename;
+    if (name && download.savedPath.endsWith(name)) {
+      return download.savedPath.slice(0, -name.length).replace(/\/+$/, "");
+    }
+    return download.savedPath;
+  }
+  return download.folder || "";
+}
+
 async function notifyFinished(download, success) {
   let title = "Download complete";
-  let message = `${download.filename} was saved${download.integrity === "verified" ? " and verified with SHA-256" : ""}.`;
+  const destination = savedDestinationLabel(download);
+  let message = `${download.filename} was saved${destination ? ` to ${destination}` : ""}${
+    download.integrity === "verified" ? " and verified with SHA-256" : ""
+  }.`;
   if (!success) {
     title = download.failureCode === "CHECKSUM_MISMATCH" ? "Integrity check failed" : "Download failed";
     message = `${download.filename}: ${download.error || "The download failed."}`;

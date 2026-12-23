@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS, SETTING_LIMITS } from "../../src/constants.js";
-import { normalizeSettings } from "../../src/settings.js";
+import { migrateStoredSettings, normalizeSettings, SETTINGS_SCHEMA_VERSION } from "../../src/settings.js";
 import { clamp, extensionOf, formatBytes, formatDuration, formatSpeed, hostFromUrl, safeHttpUrl } from "../../src/format.js";
 
 test("normalizeSettings applies defaults and clamps numeric limits", () => {
@@ -54,6 +54,35 @@ test("normalizeSettings normalizes booleans, text and conflict actions", () => {
 test("custom destination requires a folder name", () => {
   const settings = normalizeSettings({ useCustomDirectory: true, customDirectoryName: "" });
   assert.equal(settings.useCustomDirectory, false);
+});
+
+test("defaults save directly into the Downloads folder", () => {
+  assert.equal(DEFAULT_SETTINGS.subdirectory, "");
+  assert.equal(DEFAULT_SETTINGS.categorize, false);
+});
+
+test("v1 default destination settings migrate to the Downloads root", () => {
+  const migrated = migrateStoredSettings(
+    { subdirectory: "File Downloader", categorize: true, notifications: false },
+    undefined
+  );
+  assert.equal(migrated.subdirectory, "");
+  assert.equal(migrated.categorize, false);
+  assert.equal(migrated.notifications, false);
+
+  const custom = migrateStoredSettings(
+    { subdirectory: "My Files", categorize: true },
+    1
+  );
+  assert.equal(custom.subdirectory, "My Files");
+  assert.equal(custom.categorize, true);
+
+  const current = migrateStoredSettings(
+    { subdirectory: "File Downloader", categorize: true },
+    SETTINGS_SCHEMA_VERSION
+  );
+  assert.equal(current.subdirectory, "File Downloader");
+  assert.equal(current.categorize, true);
 });
 
 test("format helpers", () => {

@@ -47,8 +47,8 @@ There is no build step; all files are loaded as-is. Chrome 123 or newer is requi
 | Retry max delay | `30000` ms | 1000–120000 ms |
 | Connection timeout | `30000` ms | 5–120 seconds |
 | Notifications | on | Completion and failure notifications |
-| Subdirectory | `File Downloader` | Relative to Chrome's Downloads folder, or inside the custom folder |
-| Categorize by type | on | Adds `Videos`, `Audio`, `Images`, `Documents`, `Archives`, `Software` folders |
+| Subdirectory | empty | Relative to Chrome's Downloads folder, or inside the custom folder |
+| Categorize by type | off | Adds `Videos`, `Audio`, `Images`, `Documents`, `Archives`, `Software` folders |
 | Filename template | `{filename}` | Tokens: `{filename}`, `{name}`, `{ext}`, `{date}`, `{time}`, `{host}` |
 | Duplicate handling | `uniquify` | `uniquify`, `overwrite`, or `prompt` |
 | Custom folder | off | Uses the File System Access API where available, with permission prompts |

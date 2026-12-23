@@ -28,7 +28,7 @@ import {
   parseContentRange
 } from "./http.js";
 import { offscreenRequest, revokeObjectUrl } from "./offscreen-client.js";
-import { normalizeSettings } from "./settings.js";
+import { migrateStoredSettings, normalizeSettings, SETTINGS_SCHEMA_VERSION } from "./settings.js";
 import { Sha256 } from "./sha256.js";
 
 const HASH_SLICE_BYTES = 4 * 1024 * 1024;
@@ -244,8 +244,10 @@ export class DownloadEngine {
   }
 
   async #initialize() {
-    const stored = await chrome.storage.local.get(["settings", "downloads"]);
-    this.settings = normalizeSettings(stored.settings);
+    const stored = await chrome.storage.local.get(["settings", "downloads", "settingsSchemaVersion"]);
+    this.settings = normalizeSettings(
+      migrateStoredSettings(stored.settings, stored.settingsSchemaVersion)
+    );
     const rawList = Array.isArray(stored.downloads) ? stored.downloads : [];
     this.downloads = new Map();
     for (const raw of rawList) {
@@ -253,7 +255,10 @@ export class DownloadEngine {
       if (record) this.downloads.set(record.id, record);
     }
 
-    await chrome.storage.local.set({ settings: this.settings });
+    await chrome.storage.local.set({
+      settings: this.settings,
+      settingsSchemaVersion: SETTINGS_SCHEMA_VERSION
+    });
     await this.#reconcileAll();
     await this.persistNow();
     this.emitState(true);
