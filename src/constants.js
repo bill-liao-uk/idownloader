@@ -37,7 +37,7 @@ export const SETTING_LIMITS = Object.freeze({
 export const CONFLICT_ACTIONS = Object.freeze(["uniquify", "overwrite", "prompt"]);
 
 export const MIN_CHUNK_SIZE = 256 * 1024;
-export const STREAM_FLUSH_BYTES = 1024 * 1024;
+export const STREAM_FLUSH_BYTES = 2 * 1024 * 1024;
 export const STREAM_FLUSH_INTERVAL_MS = 750;
 export const MAX_HISTORY_RECORDS = 1000;
 

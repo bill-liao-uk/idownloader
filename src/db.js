@@ -53,7 +53,7 @@ function transactionDone(tx) {
 
 export async function putChunk(downloadId, index, blob) {
   const db = await openDatabase();
-  const tx = db.transaction("chunks", "readwrite");
+  const tx = db.transaction("chunks", "readwrite", { durability: "relaxed" });
   tx.objectStore("chunks").put({
     id: chunkKey(downloadId, index),
     downloadId,
@@ -62,6 +62,38 @@ export async function putChunk(downloadId, index, blob) {
     size: blob.size
   });
   await transactionDone(tx);
+}
+
+/**
+ * Append data to a stored segment in a single read-modify-write transaction.
+ * Relaxed durability avoids an fsync per flush; on a crash, reconciliation
+ * restarts from the last stored segment bytes.
+ */
+export async function appendChunk(downloadId, index, piece) {
+  const db = await openDatabase();
+  const tx = db.transaction("chunks", "readwrite", { durability: "relaxed" });
+  const store = tx.objectStore("chunks");
+  const key = chunkKey(downloadId, index);
+  const done = transactionDone(tx);
+  const written = new Promise((resolve, reject) => {
+    const request = store.get(key);
+    request.onerror = () => reject(request.error || new Error("IndexedDB request failed."));
+    request.onsuccess = () => {
+      const existing = request.result;
+      const blob = existing?.blob ? new Blob([existing.blob, piece]) : piece;
+      const putRequest = store.put({
+        id: key,
+        downloadId,
+        index,
+        blob,
+        size: blob.size
+      });
+      putRequest.onerror = () => reject(putRequest.error || new Error("IndexedDB request failed."));
+      putRequest.onsuccess = () => resolve(blob.size);
+    };
+  });
+  const [, size] = await Promise.all([done, written]);
+  return size;
 }
 
 export async function getChunk(downloadId, index) {

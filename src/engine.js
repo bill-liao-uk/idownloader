@@ -33,6 +33,7 @@ import { Sha256 } from "./sha256.js";
 
 const HASH_SLICE_BYTES = 4 * 1024 * 1024;
 const MB = 1024 * 1024;
+const MAX_PENDING_FLUSHES = 2;
 
 /* -------------------------------------------------------------------------- */
 /* Errors and small helpers                                                   */
@@ -102,6 +103,48 @@ function abortableSleep(ms, signal) {
   });
 }
 
+/**
+ * Inactivity watchdog that only reschedules when it actually fires. Streaming
+ * bodies can produce thousands of small reads per second; touch() is just a
+ * timestamp update instead of clearTimeout/setTimeout on every read.
+ */
+function createIdleTimeout(timeoutMs, onTimeout) {
+  let timer = null;
+  let lastActivity = 0;
+  let active = false;
+  let message = "";
+
+  const check = () => {
+    timer = null;
+    if (!active) return;
+    const remaining = timeoutMs - (Date.now() - lastActivity);
+    if (remaining <= 0) {
+      active = false;
+      onTimeout(message);
+      return;
+    }
+    timer = setTimeout(check, remaining);
+  };
+
+  return {
+    start(nextMessage) {
+      message = nextMessage;
+      lastActivity = Date.now();
+      active = true;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(check, timeoutMs);
+    },
+    touch() {
+      lastActivity = Date.now();
+    },
+    stop() {
+      active = false;
+      if (timer) clearTimeout(timer);
+      timer = null;
+    }
+  };
+}
+
 function discardBody(response) {
   try {
     const result = response?.body?.cancel();
@@ -109,6 +152,16 @@ function discardBody(response) {
   } catch {
     // Ignore cancellation errors.
   }
+}
+
+function releasePrefetch(prefetch) {
+  if (!prefetch) return;
+  try {
+    prefetch.signal?.removeEventListener("abort", prefetch.onAbort);
+  } catch {
+    // Ignore listener cleanup errors.
+  }
+  discardBody(prefetch.response);
 }
 
 function headersToObject(headers) {
@@ -714,7 +767,8 @@ export class DownloadEngine {
       lastSampleBytes: -1,
       progressTimer: null,
       done: null,
-      activeWorkers: 0
+      activeWorkers: 0,
+      prefetch: null
     };
     record.status = STATUS.DOWNLOADING;
     record.phase = record.probed ? "downloading" : "probing";
@@ -734,6 +788,10 @@ export class DownloadEngine {
       .finally(() => {
         if (token.progressTimer) clearInterval(token.progressTimer);
         token.progressTimer = null;
+        if (token.prefetch) {
+          releasePrefetch(token.prefetch);
+          token.prefetch = null;
+        }
         if (this.activeTasks.get(record.id) === token) this.activeTasks.delete(record.id);
         this.schedule();
         this.persistNowQuiet();
@@ -758,7 +816,14 @@ export class DownloadEngine {
     }
     this.emitState(true);
 
-    await this.#downloadChunks(record, token);
+    try {
+      await this.#downloadChunks(record, token);
+    } finally {
+      if (token.prefetch) {
+        releasePrefetch(token.prefetch);
+        token.prefetch = null;
+      }
+    }
     if (token.controller.signal.aborted) throw abortError();
 
     if (token.progressTimer) {
@@ -838,11 +903,16 @@ export class DownloadEngine {
       if (token.controller.signal.aborted) throw abortError();
       try {
         const meta = await this.#probe(record, token);
+        token.prefetch = meta.prefetch || null;
         await this.#applyProbe(record, meta);
         record.phase = "waiting";
         record.retryAt = null;
         return;
       } catch (error) {
+        if (token.prefetch) {
+          releasePrefetch(token.prefetch);
+          token.prefetch = null;
+        }
         if (token.controller.signal.aborted) throw abortError();
         if (isAbortError(error)) throw error;
         const retryable = error instanceof DownloadError ? error.retryable : false;
@@ -886,6 +956,7 @@ export class DownloadEngine {
     if (externalSignal.aborted) onAbort();
 
     let response = null;
+    let handoff = null;
     try {
       arm();
       const options = {
@@ -957,6 +1028,11 @@ export class DownloadEngine {
         mimeType,
         url: record.url
       });
+      if (response.status === 200) {
+        // Servers that ignore Range already sent the whole body; reuse it
+        // for the single-stream download instead of fetching the file twice.
+        handoff = { response, controller, onAbort, signal: externalSignal };
+      }
       return {
         size,
         supportsRange,
@@ -964,7 +1040,8 @@ export class DownloadEngine {
         mimeType,
         filename,
         etag: headers.get("etag") || null,
-        serverSha256: expectedSha256FromHeaders(headersToObject(headers))
+        serverSha256: expectedSha256FromHeaders(headersToObject(headers)),
+        prefetch: handoff
       };
     } catch (error) {
       if (externalSignal.aborted) throw abortError();
@@ -976,9 +1053,11 @@ export class DownloadEngine {
       throw new RetryableError(friendlyNetworkError(error));
     } finally {
       clearTimeout(timer);
-      externalSignal.removeEventListener("abort", onAbort);
-      // The probe response body is intentionally discarded.
-      discardBody(response);
+      if (!handoff) {
+        externalSignal.removeEventListener("abort", onAbort);
+        // The probe response body is intentionally discarded unless handed off.
+        discardBody(response);
+      }
     }
   }
 
@@ -1199,59 +1278,94 @@ export class DownloadEngine {
       headers.Range = `bytes=${requestStart}-${chunk.end !== null && chunk.end !== undefined ? chunk.end : ""}`;
     }
 
-    const controller = new AbortController();
+    if (externalSignal.aborted) {
+      if (token.prefetch) {
+        releasePrefetch(token.prefetch);
+        token.prefetch = null;
+      }
+      throw abortError();
+    }
+    let prefetch = null;
+    if (!record.supportsRange && chunk.index === 0 && chunk.received === 0 && token.prefetch) {
+      prefetch = token.prefetch;
+      token.prefetch = null;
+    }
+    const controller = prefetch ? prefetch.controller : new AbortController();
+    const onAbort = prefetch ? prefetch.onAbort : () => controller.abort(abortError());
+    if (!prefetch) {
+      externalSignal.addEventListener("abort", onAbort, { once: true });
+      if (externalSignal.aborted) onAbort();
+    }
     let timedOut = null;
-    let timer = null;
+    let response = null;
     let reader = null;
     let parts = [];
     let pendingBytes = 0;
     let lastFlush = Date.now();
-    const arm = (ms, message) => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        timedOut = message;
-        controller.abort(new DOMException(message, "TimeoutError"));
-      }, ms);
-    };
-    const onAbort = () => controller.abort(abortError());
-    externalSignal.addEventListener("abort", onAbort, { once: true });
-    if (externalSignal.aborted) onAbort();
+    let flushChain = Promise.resolve();
+    let pendingFlushes = 0;
+    let writeError = null;
+    const idle = createIdleTimeout(this.settings.connectionTimeoutMs, (message) => {
+      timedOut = message;
+      controller.abort(new DOMException(message, "TimeoutError"));
+    });
 
-    const flush = async () => {
-      if (!pendingBytes) return;
-      try {
-        const piece = new Blob(parts);
-        const count = pendingBytes;
-        parts = [];
-        pendingBytes = 0;
-        const existing = await db.getChunk(record.id, chunk.index);
-        const blob = existing?.blob ? new Blob([existing.blob, piece]) : piece;
-        await db.putChunk(record.id, chunk.index, blob);
-        chunk.persisted = chunk.received;
-        lastFlush = Date.now();
-        return count;
-      } catch (error) {
-        throw new NonRetryableError(`Could not store downloaded data: ${error?.message || error}`, "STORAGE_ERROR");
-      }
+    const enqueueFlush = () => {
+      if (!pendingBytes) return flushChain;
+      const piece = new Blob(parts);
+      const targetReceived = chunk.received;
+      parts = [];
+      pendingBytes = 0;
+      lastFlush = Date.now();
+      pendingFlushes += 1;
+      flushChain = flushChain.then(async () => {
+        try {
+          if (!writeError) {
+            await db.appendChunk(record.id, chunk.index, piece);
+            chunk.persisted = targetReceived;
+          }
+        } catch (error) {
+          if (!writeError) {
+            writeError = new NonRetryableError(
+              `Could not store downloaded data: ${error?.message || error}`,
+              "STORAGE_ERROR"
+            );
+          }
+        } finally {
+          pendingFlushes -= 1;
+        }
+      });
+      return flushChain;
+    };
+
+    const flushPending = async () => {
+      enqueueFlush();
+      await flushChain;
+      if (writeError) throw writeError;
     };
 
     try {
-      arm(this.settings.connectionTimeoutMs, "Connection timed out.");
-      const options = {
-        method: "GET",
-        headers,
-        credentials: "include",
-        cache: "no-store",
-        redirect: "follow",
-        signal: controller.signal
-      };
-      if (record.referrer) {
-        options.referrer = record.referrer;
-        options.referrerPolicy = "strict-origin-when-cross-origin";
+      if (prefetch) {
+        response = prefetch.response;
+        prefetch = null;
+        idle.start("The connection stalled.");
+      } else {
+        idle.start("Connection timed out.");
+        const options = {
+          method: "GET",
+          headers,
+          credentials: "include",
+          cache: "no-store",
+          redirect: "follow",
+          signal: controller.signal
+        };
+        if (record.referrer) {
+          options.referrer = record.referrer;
+          options.referrerPolicy = "strict-origin-when-cross-origin";
+        }
+        response = await fetch(record.resolvedUrl || record.url, options);
+        idle.start("The connection stalled.");
       }
-      const response = await fetch(record.resolvedUrl || record.url, options);
-      clearTimeout(timer);
-      timer = null;
       if (externalSignal.aborted) throw abortError();
 
       if (record.supportsRange) {
@@ -1301,10 +1415,9 @@ export class DownloadEngine {
 
       for (;;) {
         if (externalSignal.aborted) throw abortError();
-        arm(this.settings.connectionTimeoutMs, "The connection stalled.");
+        if (writeError) throw writeError;
         const { done, value } = await reader.read();
-        clearTimeout(timer);
-        timer = null;
+        idle.touch();
         if (externalSignal.aborted) throw abortError();
         if (done) {
           reader = null;
@@ -1330,13 +1443,16 @@ export class DownloadEngine {
         pendingBytes += bytes.byteLength;
         chunk.received += bytes.byteLength;
         record.downloadedBytes += bytes.byteLength;
-        record.updatedAt = Date.now();
 
         if (
           pendingBytes >= STREAM_FLUSH_BYTES ||
           (pendingBytes > 0 && Date.now() - lastFlush >= STREAM_FLUSH_INTERVAL_MS)
         ) {
-          await flush();
+          const chain = enqueueFlush();
+          if (pendingFlushes >= MAX_PENDING_FLUSHES) {
+            await chain;
+            if (writeError) throw writeError;
+          }
         }
         if (length !== null && chunk.received >= length) {
           try {
@@ -1349,7 +1465,7 @@ export class DownloadEngine {
         }
       }
 
-      await flush();
+      await flushPending();
       if (length !== null) return chunk.received >= length;
 
       if (record.totalSize === null || record.totalSize === undefined) {
@@ -1357,13 +1473,16 @@ export class DownloadEngine {
       }
       return true;
     } catch (error) {
+      // Let queued writes settle so chunk.persisted/chunk.received stay aligned.
+      await flushChain;
+      if (writeError) throw writeError;
       if (
         pendingBytes > 0 &&
         !(error instanceof RangeUnsupportedError) &&
         !(error instanceof NonRetryableError)
       ) {
         try {
-          await flush();
+          await flushPending();
         } catch (flushError) {
           throw flushError;
         }
@@ -1377,14 +1496,18 @@ export class DownloadEngine {
       }
       throw new RetryableError(friendlyNetworkError(error));
     } finally {
-      clearTimeout(timer);
+      idle.stop();
       externalSignal.removeEventListener("abort", onAbort);
+      await flushChain;
+      if (prefetch) releasePrefetch(prefetch);
       if (reader) {
         try {
           await reader.cancel();
         } catch {
           // The stream may already be closed.
         }
+      } else if (response?.body) {
+        discardBody(response);
       }
     }
   }

@@ -512,6 +512,7 @@ async function main() {
     /* ---------------------------------------------------------------- */
     console.log("3. No-Range stream, unknown-length stream, empty file and server-advertised digest...");
     {
+      const beforeRequests = requests.length;
       const items = [
         { url: `${base}/files/norange.bin`, filename: "norange.bin" },
         { url: `${base}/files/unknown.bin`, filename: "unknown.bin" },
@@ -524,6 +525,17 @@ async function main() {
         records.push(await waitForDownload(page, download.id, "completed"));
       }
       const byName = Object.fromEntries(records.map((record) => [record.filename, record]));
+      const newRequests = requests.slice(beforeRequests);
+      assert.equal(
+        newRequests.filter((entry) => entry.path === "/files/norange.bin").length,
+        1,
+        "no-Range downloads reuse the probe response instead of fetching twice"
+      );
+      assert.equal(
+        newRequests.filter((entry) => entry.path === "/files/unknown.bin").length,
+        1,
+        "unknown-length downloads reuse the probe response instead of fetching twice"
+      );
 
       const norange = byName["norange.bin"];
       const norangeFile = files.get("/files/norange.bin");
